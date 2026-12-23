@@ -1,93 +1,159 @@
 
 import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
+import joblib
 
-from statsmodels.tsa.statespace.sarimax import SARIMAX
-from sklearn.metrics import mean_absolute_error, mean_squared_error
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.pipeline import Pipeline
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
 
-# 1. Load cleaned dataset
-df = pd.read_excel(r"C:\Users\acer\Desktop\AI SALES\Cleaned_Data.xlsx")
+# 1. LOAD DATASET
 
-# 2. Convert Month into datetime
-df['Month'] = pd.to_datetime(df['Month'])
+df = pd.read_excel("Cleaned_Data.xlsx")
 
-# 3. Exclude existing forecast records
-df = df[~df['Basis'].str.contains(
-    'Forecast', case=False, na=False
-)]
+df["Month"] = pd.to_datetime(df["Month"], errors="coerce")
 
-# 4. Set Month as index
-df = df.set_index('Month')
+df = df.dropna(subset=["Month", "Launch Price (INR)"])
 
-# 5. Select target variable
-y = df['Average Selling Price (INR)'].asfreq('MS')
+# Remove forecast rows from training data
+if "Basis" in df.columns:
+    df = df[
+        ~df["Basis"].astype(str).str.contains(
+            "forecast", case=False, na=False
+        )
+    ]
 
-print(y.head())
-print(y.tail())
+# 2. PREPARE MODEL SALES COLUMNS
 
-# 6. Split training and testing data
-train = y.iloc[:-12]
-test = y.iloc[-12:]
+sales_columns = [
+    "iPhone 12 series",
+    "iPhone 13 series",
+    "iPhone 14 series",
+    "iPhone 15 series",
+    "iPhone 16 series",
+    "iPhone 17 series",
+    "iPhone 18 Pro series"
+]
 
-# 7. Create SARIMA model
-model = SARIMAX(
-    train,
-    order=(1, 1, 1),
-    seasonal_order=(0, 1, 1, 12)
+available_columns = [
+    col for col in sales_columns if col in df.columns
+]
+
+# Convert wide data into individual phone-model records
+long_df = df.melt(
+    id_vars=[
+        "Month",
+        "Launch Price (INR)",
+        "Festival Season (Yes/No)"
+    ],
+    value_vars=available_columns,
+    var_name="Phone Model",
+    value_name="Units Sold"
 )
 
-# 8. Train the model
-model_fit = model.fit()
+long_df["Year"] = long_df["Month"].dt.year
+long_df["Month_Number"] = long_df["Month"].dt.month
 
-print(model_fit.summary())
-
-# 9. Predict test values
-prediction = model_fit.forecast(steps=12)
-
-# 10. Evaluate model
-mae = mean_absolute_error(test, prediction)
-rmse = np.sqrt(mean_squared_error(test, prediction))
-
-print("MAE:", mae)
-print("RMSE:", rmse)
-
-# 11. Plot actual vs predicted values
-plt.figure(figsize=(12, 5))
-
-plt.plot(train.index, train, label='Training Data')
-plt.plot(test.index, test, label='Actual Price')
-plt.plot(test.index, prediction, label='Predicted Price')
-
-plt.xlabel("Month")
-plt.ylabel("Average Selling Price (INR)")
-plt.title("SARIMA - Actual vs Predicted Price")
-plt.legend()
-plt.grid()
-plt.show()
-
-# 12. Train final model using all historical data
-final_model = SARIMAX(
-    y,
-    order=(1, 1, 1),
-    seasonal_order=(0, 1, 1, 12)
+long_df["Units Sold"] = pd.to_numeric(
+    long_df["Units Sold"], errors="coerce"
 )
 
-final_fit = final_model.fit()
+long_df["Launch Price (INR)"] = pd.to_numeric(
+    long_df["Launch Price (INR)"], errors="coerce"
+)
 
-# 13. Forecast next 18 months
-future = final_fit.forecast(steps=18)
+long_df = long_df.dropna(
+    subset=["Units Sold", "Launch Price (INR)"]
+)
 
-print("\nFuture Monthly Price Predictions:")
-print(future)
+long_df = long_df[long_df["Units Sold"] >= 0]
 
-# 14. Calculate predicted annual average price for 2027
-annual_2027 = future.iloc[6:18].mean()
+# 3. SELECT FEATURES AND TARGET
 
-print("\nPredicted Annual Average Selling Price for 2027:")
-print(round(annual_2027, 2))
+features = [
+    "Phone Model",
+    "Launch Price (INR)",
+    "Year",
+    "Month_Number",
+    "Festival Season (Yes/No)"
+]
 
-# 15. Save predictions
-future.to_excel("SARIMA_Predictions.xlsx")
+X = long_df[features]
+y = long_df["Units Sold"]
 
-print("\nPredictions saved successfully!")
+# 4. PREPROCESSING
+
+categorical_features = [
+    "Phone Model",
+    "Festival Season (Yes/No)"
+]
+
+numeric_features = [
+    "Launch Price (INR)",
+    "Year",
+    "Month_Number"
+]
+
+preprocessor = ColumnTransformer(
+    transformers=[
+        (
+            "categorical",
+            OneHotEncoder(handle_unknown="ignore"),
+            categorical_features
+        ),
+        (
+            "numeric",
+            SimpleImputer(strategy="median"),
+            numeric_features
+        )
+    ]
+)
+
+# 5. RANDOM FOREST REGRESSION
+
+model = Pipeline(
+    steps=[
+        ("preprocessor", preprocessor),
+        (
+            "regressor",
+            RandomForestRegressor(
+                n_estimators=300,
+                random_state=42,
+                min_samples_leaf=2
+            )
+        )
+    ]
+)
+
+model.fit(X, y)
+
+# 6. SAVE TRAINED MODEL
+
+joblib.dump(
+    {
+        "model": model,
+        "features": features,
+        "phone_models": available_columns,
+        "festival_by_month": (
+            df.assign(
+                Month_Number=df["Month"].dt.month
+            )
+            .groupby("Month_Number")[
+                "Festival Season (Yes/No)"
+            ]
+            .agg(
+                lambda x: x.mode().iloc[0]
+                if not x.mode().empty else "No"
+            )
+            .to_dict()
+        )
+    },
+    "iphone_model.pkl"
+)
+
+print("MODEL TRAINING COMPLETED")
+print("Algorithm: Random Forest Regression")
+print("Target: Monthly Phone Units Sold")
+print("Saved Model: iphone_model.pkl")
+print("Phone Models:", available_columns)

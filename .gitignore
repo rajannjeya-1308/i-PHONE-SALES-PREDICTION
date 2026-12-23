@@ -1,0 +1,52 @@
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python build files
+build/
+dist/
+*.egg-info/
+
+# Testing and cache files
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Trained ML model files
+iphone_model.pkl
+iphone18_model.pkl
+*.joblib
+
+# Generated prediction files
+iPhone_Sales_Prediction_Result.xlsx
+Annual_Sales_Predictions.xlsx
+Future_Annual_Sales_Prediction.xlsx
+
+# Generated graph images
+Annual_Sales_Prediction.png
+Annual_Sales_Actual_vs_Predicted.png
+
+# Editor files
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
